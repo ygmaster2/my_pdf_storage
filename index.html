@@ -1,1 +1,195 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Secure PDF Web Viewer</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- PDF.js library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <style>
+        body {
+            user-select: none; /* 텍스트 드래그 및 복사 방지 */
+            -webkit-user-select: none;
+            background-color: #1a1a1a;
+            font-family: system-ui, -apple-system, sans-serif;
+        }
+        #pdf-canvas {
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            max-width: 100%;
+            background-color: white;
+        }
+        /* 우클릭 및 가로채기 방지를 위한 투명 오버레이 */
+        .no-copy-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+        }
+        /* 스크롤바 커스텀 */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #2d2d2d;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #4a4a4a;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body class="flex flex-col h-screen overflow-hidden text-gray-200">
 
+    <!-- Header / Toolbar -->
+    <header class="bg-gray-800 border-b border-gray-700 p-4 flex justify-between items-center z-20 shadow-md">
+        <h1 class="text-lg font-bold truncate pr-4 text-blue-400">문서 보안 미리보기</h1>
+        
+        <div class="flex items-center space-x-2 md:space-x-4">
+            <span id="page-info" class="text-sm hidden sm:inline">페이지: <span id="page-num">0</span> / <span id="page-count">0</span></span>
+            <div class="flex bg-gray-700 rounded-lg overflow-hidden border border-gray-600">
+                <button id="prev-page" class="px-3 py-1.5 hover:bg-gray-600 transition-colors disabled:opacity-30 border-r border-gray-600">이전</button>
+                <button id="next-page" class="px-3 py-1.5 hover:bg-gray-600 transition-colors disabled:opacity-30">다음</button>
+            </div>
+            <div class="flex items-center bg-gray-700 rounded-lg px-2 py-1.5 space-x-1 border border-gray-600">
+                <select id="zoom-select" class="bg-transparent text-sm outline-none cursor-pointer">
+                    <option value="0.75" class="bg-gray-800 text-white">75%</option>
+                    <option value="1.0" class="bg-gray-800 text-white" selected>100%</option>
+                    <option value="1.5" class="bg-gray-800 text-white">150%</option>
+                    <option value="2.0" class="bg-gray-800 text-white">200%</option>
+                </select>
+            </div>
+        </div>
+    </header>
+
+    <!-- Viewer Container -->
+    <main id="viewer-container" class="flex-1 overflow-auto p-4 md:p-8 flex flex-col items-center relative">
+        <div class="relative inline-block mb-10">
+            <!-- 투명 오버레이: 캔버스를 직접 클릭하거나 우클릭하는 것을 방지 -->
+            <div class="no-copy-overlay" id="overlay"></div>
+            <canvas id="pdf-canvas"></canvas>
+        </div>
+        
+        <!-- 로딩 화면 -->
+        <div id="loading" class="absolute inset-0 flex items-center justify-center bg-gray-900 bg-opacity-80 z-50">
+            <div class="flex flex-col items-center space-y-4">
+                <div class="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
+                <p id="loading-text" class="text-sm font-medium">문서를 서버에서 가져오는 중...</p>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-gray-800 p-2 text-center text-xs text-gray-500 border-t border-gray-700">
+        &copy; 보안 뷰어 시스템 | 본 문서는 열람 전용이며 복제 및 배포가 금지되어 있습니다.
+    </footer>
+
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        let pdfDoc = null,
+            pageNum = 1,
+            pageRendering = false,
+            pageNumPending = null,
+            scale = 1.0,
+            canvas = document.getElementById('pdf-canvas'),
+            ctx = canvas.getContext('2d');
+
+        // [사용자 제공 주소를 Raw 주소로 변환하여 적용]
+        const url = 'https://raw.githubusercontent.com/ygmaster2/my_pdf_storage/main/GAS%20project.pdf';
+
+        function renderPage(num) {
+            pageRendering = true;
+            document.getElementById('loading').style.display = 'flex';
+
+            pdfDoc.getPage(num).then(function(page) {
+                const viewport = page.getViewport({scale: scale});
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+
+                const renderContext = {
+                    canvasContext: ctx,
+                    viewport: viewport
+                };
+                const renderTask = page.render(renderContext);
+
+                renderTask.promise.then(function() {
+                    pageRendering = false;
+                    document.getElementById('loading').style.display = 'none';
+                    if (pageNumPending !== null) {
+                        renderPage(pageNumPending);
+                        pageNumPending = null;
+                    }
+                });
+            });
+
+            document.getElementById('page-num').textContent = num;
+            document.getElementById('prev-page').disabled = (num <= 1);
+            document.getElementById('next-page').disabled = (num >= pdfDoc.numPages);
+        }
+
+        function queueRenderPage(num) {
+            if (pageRendering) {
+                pageNumPending = num;
+            } else {
+                renderPage(num);
+            }
+        }
+
+        function onPrevPage() {
+            if (pageNum <= 1) return;
+            pageNum--;
+            queueRenderPage(pageNum);
+        }
+
+        function onNextPage() {
+            if (pageNum >= pdfDoc.numPages) return;
+            pageNum++;
+            queueRenderPage(pageNum);
+        }
+
+        function onZoomChange(e) {
+            scale = parseFloat(e.target.value);
+            renderPage(pageNum);
+        }
+
+        document.getElementById('prev-page').addEventListener('click', onPrevPage);
+        document.getElementById('next-page').addEventListener('click', onNextPage);
+        document.getElementById('zoom-select').addEventListener('change', onZoomChange);
+
+        // 보안: 우클릭 방지
+        document.addEventListener('contextmenu', e => e.preventDefault());
+
+        // 보안: 인쇄, 저장 단축키 차단
+        document.onkeydown = function(e) {
+            if (e.ctrlKey && (e.keyCode === 83 || e.keyCode === 80 || e.keyCode === 73 || e.keyCode === 85)) {
+                return false;
+            }
+            if (e.keyCode === 123) return false;
+        };
+
+        const loadingTask = pdfjsLib.getDocument({
+            url: url,
+            withCredentials: false 
+        });
+
+        loadingTask.promise.then(function(pdfDoc_) {
+            pdfDoc = pdfDoc_;
+            document.getElementById('page-count').textContent = pdfDoc.numPages;
+            renderPage(pageNum);
+        }).catch(err => {
+            console.error('PDF 로드 실패:', err);
+            document.getElementById('loading-text').innerHTML = 
+                `<span class="text-red-500 font-bold">PDF를 불러올 수 없습니다.</span><br>
+                <div class="text-xs text-left mt-2 text-gray-400 font-sans">
+                1. 깃허브 저장소가 'Public' 상태인지 확인해 주세요.<br>
+                2. 파일명에 공백이 있는 경우 링크가 깨질 수 있습니다.<br>
+                3. 현재 링크: <br>${url}
+                </div>`;
+        });
+    </script>
+</body>
+</html>
